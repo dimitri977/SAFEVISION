@@ -58,6 +58,7 @@ class LiveModule(QWidget):
         self._alertes       = []
         self._zone          = "entree"
         self._yolo_ready    = False
+        self._id_resultat_analyse = -1
         # Résultats visage
         self._operateur     = None
         self._nb_visages    = 0
@@ -503,12 +504,17 @@ class LiveModule(QWidget):
             self._epi_ok  = self.epi_detector.get_epi_detectes(detections)
             self._epi_abs = self.epi_detector.get_epi_absents(detections)
             self._zone    = self.camera_manager.get_zone(cam_id) or "entree"
-            nb_vis = (len(self.face_manager.get_reconnaissances()[0])
-                      if self.face_manager else 0)
-            self._alertes = self.alert_manager.analyser(
-                self._epi_ok, self._zone, self._epi_abs, camera_id=cam_id,
-                personne_presente=self.alert_manager.personne_presente(
-                    detections, nb_vis))
+            # N'analyser qu'une fois par NOUVELLE inférence : le lissage
+            # temporel de l'AlertManager compte des inférences, pas des ticks.
+            id_res = self.epi_detector.get_id_resultat()
+            if id_res != self._id_resultat_analyse:
+                self._id_resultat_analyse = id_res
+                nb_vis = (len(self.face_manager.get_reconnaissances()[0])
+                          if self.face_manager else 0)
+                self._alertes = self.alert_manager.analyser(
+                    self._epi_ok, self._zone, self._epi_abs, camera_id=cam_id,
+                    personne_presente=self.alert_manager.personne_presente(
+                        detections, nb_vis))
         else:
             # Pas de YOLO → utiliser le frame brut
             frame_ann = frame.copy()

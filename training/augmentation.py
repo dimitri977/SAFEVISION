@@ -35,7 +35,7 @@ HYPERPARAMS_CHANTIER = {
     "flipud": 0.0,      # jamais d'ouvrier à l'envers
     "mosaic": 1.0,
     "mixup": 0.1,
-    "close_mosaic": 5,
+    "close_mosaic": 10,
 }
 
 PREFIXE = "aug_"

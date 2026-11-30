@@ -64,8 +64,10 @@ SAFEVISION/
 ├── reports/                 # Export PDF (ReportLab) et CSV
 ├── training/
 │   ├── train.py             # Entraînement YOLOv8s
+│   ├── colab_train.ipynb    # Réentraînement sur GPU (Google Colab)
 │   ├── augmentation.py      # Augmentations « conditions chantier »
-│   └── evaluate.py          # mAP / précision / rappel par classe
+│   ├── evaluate.py          # mAP / précision / rappel par classe
+│   └── tune_thresholds.py   # Seuils de confiance optimaux par classe
 ├── tests/                   # Tests unitaires (pytest)
 │
 ├── models/best.pt           # Modèle entraîné (versionné)
@@ -144,11 +146,16 @@ python training/augmentation.py --n 1      # 1 copie augmentée par image
 python training/augmentation.py --clean    # supprimer les copies
 ```
 
-### 3. Lancer l'entraînement
+### 3. Lancer l'entraînement (GPU recommandé → Google Colab)
+Le plus simple : ouvrir **`training/colab_train.ipynb`** dans Google Colab
+(GPU T4 gratuit) et exécuter les cellules. En local :
 ```bash
-python training/train.py
+python training/train.py                                 # YOLO26s 640 px (temps réel CPU)
+python training/train.py --model yolo26m.pt --imgsz 800  # précision max
+python training/train.py --resume                        # reprendre après coupure
 ```
-Le meilleur modèle est automatiquement copié dans `models/best.pt`.
+Le modèle est copié dans `models/best_<nom>.pt`. Le remplacer dans
+`models/best.pt` seulement s'il est meilleur à l'évaluation.
 
 ### 4. Évaluer
 ```bash
@@ -156,6 +163,21 @@ python training/evaluate.py              # split test
 python training/evaluate.py --split val
 ```
 Affiche précision / rappel / mAP par classe et écrit un CSV dans `data/exports/`.
+
+### 5. Optimiser les seuils de confiance par classe
+```bash
+python training/tune_thresholds.py
+```
+Cherche sur le split *val* le seuil qui maximise le F1 de chaque classe, vérifie
+le gain sur le split *test*, et ne l'écrit dans `config.json`
+(`model.seuils_par_classe`) **que si le test s'améliore**. Avec le modèle actuel
+ce n'est pas le cas (F1 0,650 → 0,636) : le seuil global 0,4 est conservé.
+À relancer après chaque nouveau modèle.
+
+### Réglages anti-fausses alertes (`config.json`)
+- `confirmations_alerte` (défaut 2) : un EPI doit manquer sur N inférences
+  consécutives avant de déclencher une alerte.
+- `model.seuils_par_classe` : seuil propre à chaque classe (sinon `seuil_confiance`).
 
 ---
 
@@ -176,12 +198,18 @@ Modèle actuel `models/best.pt` (YOLOv8s, 30 epochs CPU) évalué sur le split
 | Without Ear Protection | 0.720 | 0.406 | 0.371 |
 | **Global (14 classes)** | **0.688** | **0.648** | **0.666** (mAP@0.5:0.95 = 0.383) |
 
+**TTA** (test-time augmentation) : mAP@0.5 **0,685** (+1,9 pt) mais ~3× plus lent →
+activé uniquement dans l'onglet *Analyse* (`model.tta_analyse`). Inférer en 800 px
+avec ce modèle entraîné en 640 n'aide pas (0,658).
+
 Inférence CPU (Intel i5-6200U) : ≈ 1,4 s par image en 640 px — passer
 `taille_image` à 320 dans `config.json` pour accélérer le temps réel.
 
-Pistes d'amélioration : entraîner plus longtemps (≥ 100 epochs) sur GPU
-(Google Colab), utiliser l'augmentation `training/augmentation.py`, et
-enrichir le dataset avec des images de chantiers locaux.
+Ce modèle a été entraîné 100 epochs sur Colab mais plafonnait dès l'epoch 33 :
+plus d'epochs n'aideront pas. Pistes : modèle plus récent / plus gros (YOLO26,
+`training/colab_train.ipynb`), résolution plus élevée pour les petits EPI, et
+images de chantiers locaux dans le dataset. Remarque : le split test ne contient
+aucune instance `Safety Shoes`, et le split val seulement 11 `Without Glasses`.
 
 ---
 

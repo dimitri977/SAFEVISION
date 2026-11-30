@@ -13,6 +13,13 @@ CLASSES_EPI      = CONFIG["classes_epi"]
 CLASSES_ABSENCE  = CONFIG["classes_absence"]
 CLASSES_PRESENCE = CONFIG["classes_presence"]
 SEUIL            = CONFIG["model"]["seuil_confiance"]
+# Seuils optimisés par classe (training/tune_thresholds.py) — repli sur SEUIL
+SEUILS_CLASSE    = CONFIG["model"].get("seuils_par_classe", {}) or {}
+# TTA (flips + multi-échelles) pour l'onglet Analyse : +1.9 pt mAP@0.5
+# mesuré sur le split test, mais ~3x plus lent → pas utilisé en live
+TTA_ANALYSE      = bool(CONFIG["model"].get("tta_analyse", True))
+# YOLO renvoie tout ce qui dépasse le plus petit seuil, puis on filtre par classe
+SEUIL_MIN        = min([SEUIL] + list(SEUILS_CLASSE.values()))
 TAILLE_IMAGE     = CONFIG["model"].get("taille_image", 640)  # 320 = ~4x plus rapide sur CPU
 CHEMIN_MODEL     = CONFIG["model"]["chemin"]
 
@@ -35,6 +42,50 @@ COULEURS = {
 }
 
 
+def seuil_classe(nom):
+    return SEUILS_CLASSE.get(nom, SEUIL)
+
+
+def analyser_resultats(frame, resultats, ms=None):
+    """
+    Filtre les boîtes YOLO avec le seuil propre à chaque classe et
+    dessine les annotations. Retourne (frame_annotée, detections).
+    """
+    detections = []
+    frame_ann  = frame.copy()
+    for r in resultats:
+        for box in r.boxes:
+            cls_id    = int(box.cls[0])
+            confiance = float(box.conf[0])
+            if cls_id >= len(CLASSES_EPI):
+                continue
+            nom = CLASSES_EPI[cls_id]
+            if confiance < seuil_classe(nom):
+                continue
+            x1, y1, x2, y2 = map(int, box.xyxy[0])
+            est_absent = nom in CLASSES_ABSENCE
+            couleur    = COULEURS.get(nom, (255, 255, 255))
+            cv2.rectangle(frame_ann, (x1, y1), (x2, y2), couleur,
+                          3 if est_absent else 2)
+            label = f"{nom}  {confiance:.0%}"
+            (tw, th), _ = cv2.getTextSize(
+                label, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+            cv2.rectangle(frame_ann, (x1, y1-th-8), (x1+tw+6, y1), couleur, -1)
+            cv2.putText(frame_ann, label, (x1+3, y1-3),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1)
+            detections.append({
+                "classe":      nom,
+                "confiance":   confiance,
+                "bbox":        (x1, y1, x2, y2),
+                "est_absence": est_absent,
+            })
+    if ms is not None:
+        cv2.putText(frame_ann, f"inf: {ms:.0f}ms",
+                    (8, frame_ann.shape[0]-8),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, (80, 80, 80), 1)
+    return frame_ann, detections
+
+
 class EPIDetector:
     """
     Détecteur non-bloquant :
@@ -49,6 +100,7 @@ class EPIDetector:
         self._lock          = threading.Lock()
         self._derniere_frame_ann   = None
         self._dernieres_detections = []
+        self._id_resultat   = 0   # incrémenté à chaque nouvelle inférence
         self._frame_en_attente = None
         self._frame_lock    = threading.Lock()
         self._nouveau_frame = threading.Event()
@@ -118,52 +170,20 @@ class EPIDetector:
                 t0 = time.time()
                 resultats = self.modele.predict(
                     source  = frame,
-                    conf    = SEUIL,
+                    conf    = SEUIL_MIN,
                     imgsz   = TAILLE_IMAGE,
                     verbose = False,
                     device  = "cpu",
                     half    = False,
                 )
                 ms = (time.time() - t0) * 1000
-
-                detections = []
-                frame_ann  = frame.copy()
-
-                for r in resultats:
-                    for box in r.boxes:
-                        cls_id    = int(box.cls[0])
-                        confiance = float(box.conf[0])
-                        x1, y1, x2, y2 = map(int, box.xyxy[0])
-                        if cls_id >= len(CLASSES_EPI):
-                            continue
-                        nom        = CLASSES_EPI[cls_id]
-                        est_absent = nom in CLASSES_ABSENCE
-                        couleur    = COULEURS.get(nom, (255, 255, 255))
-                        epaisseur  = 3 if est_absent else 2
-                        cv2.rectangle(frame_ann, (x1,y1), (x2,y2), couleur, epaisseur)
-                        label = f"{nom}  {confiance:.0%}"
-                        (tw, th), _ = cv2.getTextSize(
-                            label, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
-                        cv2.rectangle(frame_ann,
-                                      (x1, y1-th-8), (x1+tw+6, y1), couleur, -1)
-                        cv2.putText(frame_ann, label, (x1+3, y1-3),
-                                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0,0,0), 1)
-                        detections.append({
-                            "classe":      nom,
-                            "confiance":   confiance,
-                            "bbox":        (x1, y1, x2, y2),
-                            "est_absence": est_absent,
-                        })
-
-                # FPS inférence (overlay discret)
-                cv2.putText(frame_ann, f"inf: {ms:.0f}ms",
-                            (8, frame_ann.shape[0]-8),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.4, (80,80,80), 1)
+                frame_ann, detections = analyser_resultats(frame, resultats, ms)
 
                 # Stocker thread-safe
                 with self._lock:
                     self._derniere_frame_ann       = frame_ann
                     self._dernieres_detections     = detections
+                    self._id_resultat             += 1
 
             except Exception as e:
                 print(f"❌ Inférence : {e}")
@@ -190,34 +210,20 @@ class EPIDetector:
         with self._lock:
             return self._derniere_frame_ann, list(self._dernieres_detections)
 
-    # Méthode legacy pour compatibilité (bloquante, utilisée dans analyse_module)
+    def get_id_resultat(self):
+        """Identifiant du dernier résultat (change à chaque nouvelle inférence)."""
+        with self._lock:
+            return self._id_resultat
+
+    # Détection bloquante (onglet Analyse) — avec TTA si activé
     def detecter(self, frame):
         if not self.modele_charge or frame is None:
             return frame, []
         try:
             resultats = self.modele.predict(
-                source=frame, conf=SEUIL, imgsz=TAILLE_IMAGE,
-                verbose=False, device="cpu")
-            detections = []
-            frame_ann  = frame.copy()
-            for r in resultats:
-                for box in r.boxes:
-                    cls_id    = int(box.cls[0])
-                    confiance = float(box.conf[0])
-                    x1,y1,x2,y2 = map(int, box.xyxy[0])
-                    if cls_id >= len(CLASSES_EPI): continue
-                    nom       = CLASSES_EPI[cls_id]
-                    est_absent= nom in CLASSES_ABSENCE
-                    couleur   = COULEURS.get(nom, (255,255,255))
-                    cv2.rectangle(frame_ann,(x1,y1),(x2,y2),couleur,3 if est_absent else 2)
-                    label = f"{nom}  {confiance:.0%}"
-                    (tw,th),_ = cv2.getTextSize(label,cv2.FONT_HERSHEY_SIMPLEX,0.45,1)
-                    cv2.rectangle(frame_ann,(x1,y1-th-8),(x1+tw+6,y1),couleur,-1)
-                    cv2.putText(frame_ann,label,(x1+3,y1-3),
-                                cv2.FONT_HERSHEY_SIMPLEX,0.45,(0,0,0),1)
-                    detections.append({"classe":nom,"confiance":confiance,
-                                       "bbox":(x1,y1,x2,y2),"est_absence":est_absent})
-            return frame_ann, detections
+                source=frame, conf=SEUIL_MIN, imgsz=TAILLE_IMAGE,
+                verbose=False, device="cpu", augment=TTA_ANALYSE)
+            return analyser_resultats(frame, resultats)
         except Exception as e:
             print(f"❌ detecter : {e}")
             return frame, []

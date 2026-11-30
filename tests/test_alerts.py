@@ -20,12 +20,12 @@ def setup_db(tmp_path, monkeypatch):
 class TestAlertManager:
     def test_import(self):
         from core.alert_manager import AlertManager
-        am = AlertManager()
+        am = AlertManager(confirmations=1)
         assert am is not None
 
     def test_alerte_helmet_manquant(self):
         from core.alert_manager import AlertManager
-        am = AlertManager()
+        am = AlertManager(confirmations=1)
         # Zone entree requiert Helmet + Vest
         alertes = am.analyser(
             epi_detectes=["Vest"],   # Helmet manquant
@@ -38,7 +38,7 @@ class TestAlertManager:
 
     def test_pas_alerte_si_conforme(self):
         from core.alert_manager import AlertManager
-        am = AlertManager()
+        am = AlertManager(confirmations=1)
         # Zone logistique : Helmet + Vest + Safety Shoes
         alertes = am.analyser(
             epi_detectes=["Helmet", "Vest", "Safety Shoes"],
@@ -50,7 +50,7 @@ class TestAlertManager:
 
     def test_zone_soudure(self):
         from core.alert_manager import AlertManager
-        am = AlertManager()
+        am = AlertManager(confirmations=1)
         # Zone soudure : Helmet + Vest + Gloves + Glasses
         alertes = am.analyser(
             epi_detectes=["Helmet", "Vest"],
@@ -63,14 +63,14 @@ class TestAlertManager:
 
     def test_severite_critique(self):
         from core.alert_manager import AlertManager
-        am = AlertManager()
+        am = AlertManager(confirmations=1)
         alertes = am.analyser([], "soudure", camera_id=1)
         critiques = [a for a in alertes if a["severite"] == "CRITIQUE"]
         assert len(critiques) > 0
 
     def test_alerte_confirme_par_ia(self):
         from core.alert_manager import AlertManager
-        am = AlertManager()
+        am = AlertManager(confirmations=1)
         alertes = am.analyser(
             epi_detectes=[],
             zone="entree",
@@ -85,7 +85,7 @@ class TestAlertManager:
         """Aucune personne dans le champ → aucune alerte (pas de spam DB)."""
         from core.alert_manager import AlertManager
         from core.database import get_alertes
-        am = AlertManager()
+        am = AlertManager(confirmations=1)
         alertes = am.analyser([], "entree", [], camera_id=1,
                               personne_presente=False)
         assert alertes == []
@@ -103,9 +103,21 @@ class TestAlertManager:
         """Quand l'ouvrier quitte le champ puis revient, l'alerte est re-sauvegardée."""
         from core.alert_manager import AlertManager
         from core.database import get_alertes
-        am = AlertManager()
+        am = AlertManager(confirmations=1)
         am.analyser(["Vest"], "logistique", camera_id=1)
         n1 = len(get_alertes(limite=100))
         am.analyser([], "logistique", camera_id=1, personne_presente=False)
         am.analyser(["Vest"], "logistique", camera_id=1)
         assert len(get_alertes(limite=100)) > n1
+
+
+    def test_lissage_temporel(self):
+        """Avec 2 confirmations, un EPI absent sur UNE seule inférence n'alerte pas."""
+        from core.alert_manager import AlertManager
+        am = AlertManager(confirmations=2)
+        ok = ["Helmet", "Vest", "Safety Shoes"]
+        assert am.analyser(["Vest", "Safety Shoes"], "logistique", camera_id=1) == []
+        assert am.analyser(ok, "logistique", camera_id=1) == []          # clignotement
+        assert am.analyser(["Vest", "Safety Shoes"], "logistique", camera_id=1) == []
+        alertes = am.analyser(["Vest", "Safety Shoes"], "logistique", camera_id=1)
+        assert [a["epi"] for a in alertes] == ["Helmet"]

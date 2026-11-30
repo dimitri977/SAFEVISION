@@ -63,3 +63,30 @@ class TestEPIDetector:
         absents = det.get_epi_absents(faux_dets)
         assert "Helmet" in absents
         assert "Vest"   in absents
+
+class _FauxBox:
+    def __init__(self, cls_id, conf):
+        import torch
+        self.cls  = torch.tensor([cls_id])
+        self.conf = torch.tensor([conf])
+        self.xyxy = torch.tensor([[10, 20, 50, 80]])
+
+
+class _FauxResultat:
+    def __init__(self, boxes):
+        self.boxes = boxes
+
+
+def test_seuils_par_classe(monkeypatch):
+    import core.epi_detector as ed
+    monkeypatch.setattr(ed, "SEUILS_CLASSE", {"Helmet": 0.6, "Gloves": 0.2})
+    monkeypatch.setattr(ed, "SEUIL", 0.4)
+    helmet = ed.CLASSES_EPI.index("Helmet")
+    gloves = ed.CLASSES_EPI.index("Gloves")
+    vest   = ed.CLASSES_EPI.index("Vest")
+    res = [_FauxResultat([_FauxBox(helmet, 0.5),   # < 0.6 → rejeté
+                          _FauxBox(gloves, 0.3),   # > 0.2 → gardé
+                          _FauxBox(vest,   0.45)])] # > 0.4 (global) → gardé
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    _, dets = ed.analyser_resultats(frame, res)
+    assert sorted(d["classe"] for d in dets) == ["Gloves", "Vest"]

@@ -2,6 +2,7 @@
 #  SafeVision — core/alert_manager.py  v2.2
 #  - Cooldown mémoire 30s par EPI+caméra (zéro spam DB)
 #  - Sauvegarde DB uniquement sur changement d'état (absent→présent)
+#  v2.4 : lissage temporel (confirmations_alerte dans config.json)
 #  v2.3 : aucune alerte si aucune personne n'est présente dans le
 #         champ (évite les alertes fantômes sur scène vide)
 # ============================================================
@@ -15,9 +16,17 @@ NIVEAUX_ALERTES = CONFIG["alertes"]
 
 DB_COOLDOWN_S = 30   # délai minimum entre 2 sauvegardes pour le même EPI
 
+# Lissage temporel : un EPI doit manquer sur N inférences consécutives
+# avant de lever une alerte (évite les fausses alertes dues à une
+# détection qui « clignote » sur une seule image).
+CONFIRMATIONS = int(CONFIG.get("confirmations_alerte", 2))
+
 
 class AlertManager:
-    def __init__(self):
+    def __init__(self, confirmations=None):
+        self.confirmations = max(1, int(confirmations or CONFIRMATIONS))
+        # {(camera_id, epi): nb d'analyses consécutives où l'EPI manque}
+        self._compteur_manquant = {}
         # {(camera_id, epi): timestamp_derniere_sauvegarde}
         self._derniere_sauvegarde = {}
         # {(camera_id, epi): True/False} — état précédent
@@ -54,7 +63,11 @@ class AlertManager:
         now         = time.time()
 
         for epi in epi_requis:
-            manquant = (epi in epi_absents) or (epi not in epi_detectes)
+            cle     = (camera_id, epi)
+            brut    = (epi in epi_absents) or (epi not in epi_detectes)
+            compte  = self._compteur_manquant.get(cle, 0) + 1 if brut else 0
+            self._compteur_manquant[cle] = compte
+            manquant = compte >= self.confirmations
 
             if manquant:
                 severite = self._get_severite(epi)
@@ -70,7 +83,6 @@ class AlertManager:
             # Sauvegarder en DB uniquement si :
             # 1. L'EPI vient de passer à l'état "manquant" (changement d'état)
             # 2. ET le cooldown est écoulé
-            cle           = (camera_id, epi)
             etait_manquant= self._etat_precedent.get(cle, False)
             dernier_save  = self._derniere_sauvegarde.get(cle, 0)
 
@@ -103,8 +115,11 @@ class AlertManager:
         if camera_id is None:
             self._etat_precedent.clear()
             self._derniere_sauvegarde.clear()
+            self._compteur_manquant.clear()
         else:
             keys = [k for k in self._etat_precedent if k[0] == camera_id]
             for k in keys:
                 del self._etat_precedent[k]
                 self._derniere_sauvegarde.pop(k, None)
+            for k in [k for k in self._compteur_manquant if k[0] == camera_id]:
+                del self._compteur_manquant[k]

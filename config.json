@@ -5,7 +5,8 @@
   "model": {
     "chemin": "models/best.pt",
     "seuil_confiance": 0.4,
-    "taille_image": 640
+    "taille_image": 640,
+    "tta_analyse": true
   },
 
   "cameras": [
@@ -42,6 +43,7 @@
     "Mask", "Safety Shoes", "Vest"
   ],
 
+  "confirmations_alerte": 2,
   "fps_cible": 25,
   "exports_dir": "data/exports"
 }
