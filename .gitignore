@@ -1,0 +1,38 @@
+# ── Python ────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# ── IDE ───────────────────────────────────────────────────
+.idea/workspace.xml
+.idea/shelf/
+.vscode/
+
+# ── Archives ──────────────────────────────────────────────
+*.zip
+
+# ── Dataset (à télécharger depuis Roboflow, voir README) ──
+dataset/images/
+dataset/labels/
+*.cache
+
+# ── Données personnelles / biométriques des opérateurs ────
+# Ne JAMAIS publier les visages ni le modèle facial entraîné.
+data/faces/
+data/face_model.yml
+data/*.db
+captures/
+
+# ── Données générées à l'exécution ────────────────────────
+recordings/
+data/exports/
+exports/
+mlflow.db
+runs/
+
+# ── Poids pré-entraînés téléchargés automatiquement ───────
+yolov8*.pt
+yolo11*.pt
+# models/best.pt (notre modèle entraîné, 22 Mo) EST versionné

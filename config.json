@@ -1,0 +1,47 @@
+{
+  "_dataset": "Inowork-PPE v8 — 15 classes — 4869 images",
+  "_source": "https://universe.roboflow.com/test-xdw5a/inowork-ppe/dataset/8",
+
+  "model": {
+    "chemin": "models/best.pt",
+    "seuil_confiance": 0.4,
+    "taille_image": 640
+  },
+
+  "cameras": [
+    {"id": 0, "nom": "CAM-01", "url": 0, "zone": "entree", "backend": "DSHOW"}
+  ],
+
+  "zones": {
+    "entree":     {"epi_obligatoires": ["Helmet", "Vest", "Gloves", "Glasses", "Ear Protection", "Safety Shoes"]},
+    "soudure":    {"epi_obligatoires": ["Helmet", "Vest", "Gloves", "Glasses"]},
+    "chimique":   {"epi_obligatoires": ["Helmet", "Vest", "Gloves", "Mask", "Ear Protection"]},
+    "logistique": {"epi_obligatoires": ["Helmet", "Vest", "Safety Shoes"]}
+  },
+
+  "alertes": {
+    "CRITIQUE":      ["Helmet", "Vest"],
+    "AVERTISSEMENT": ["Gloves", "Glasses", "Ear Protection"],
+    "INFO":          ["Mask", "Safety Shoes"]
+  },
+
+  "classes_epi": [
+    "Ear Protection", "Glasses", "Gloves", "Helmet",
+    "Mask", "Person", "Safety Shoes", "Vest",
+    "Without Ear Protection", "Without Glasses", "Without Gloves",
+    "Without Helmet", "Without Mask", "Without Safety Shoes", "Without Vest"
+  ],
+
+  "classes_absence": [
+    "Without Ear Protection", "Without Glasses", "Without Gloves",
+    "Without Helmet", "Without Mask", "Without Safety Shoes", "Without Vest"
+  ],
+
+  "classes_presence": [
+    "Ear Protection", "Glasses", "Gloves", "Helmet",
+    "Mask", "Safety Shoes", "Vest"
+  ],
+
+  "fps_cible": 25,
+  "exports_dir": "data/exports"
+}

@@ -1,0 +1,31 @@
+# ============================================================
+#  SafeVision — dataset.yaml
+#  Dataset : Inowork-PPE v8 — 15 classes (présence + absence)
+#  Source  : https://universe.roboflow.com/test-xdw5a/inowork-ppe
+#  Images  : 4 869 images — Format YOLOv8 — 640x640
+#  License : CC BY 4.0
+# ============================================================
+
+path: ./dataset
+train: images/train
+val:   images/val
+test:  images/test
+
+nc: 15
+
+names:
+  0:  'Ear Protection'
+  1:  'Glasses'
+  2:  'Gloves'
+  3:  'Helmet'
+  4:  'Mask'
+  5:  'Person'
+  6:  'Safety Shoes'
+  7:  'Vest'
+  8:  'Without Ear Protection'
+  9:  'Without Glasses'
+  10: 'Without Gloves'
+  11: 'Without Helmet'
+  12: 'Without Mask'
+  13: 'Without Safety Shoes'
+  14: 'Without Vest'

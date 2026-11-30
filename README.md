@@ -1,1 +1,233 @@
-# SAFEVISION
+# 🛡️ SafeVision — Système de Détection Automatique d'EPI
+
+> Application desktop industrielle de détection d'Équipements de Protection Individuelle (EPI) par vision par ordinateur et intelligence artificielle (YOLOv8).
+
+---
+
+## 📋 Description
+
+SafeVision surveille en temps réel la conformité au port des EPI dans des environnements industriels via des caméras, génère des alertes instantanées et produit des rapports statistiques.
+
+### EPI détectés (15 classes — présence + absence)
+| EPI | Classe (présent / absent) | Sévérité si absent |
+|---|---|---|
+| Casque de protection | `Helmet` / `Without Helmet` | 🔴 CRITIQUE |
+| Gilet haute visibilité | `Vest` / `Without Vest` | 🔴 CRITIQUE |
+| Gants de protection | `Gloves` / `Without Gloves` | 🟡 AVERTISSEMENT |
+| Lunettes de sécurité | `Glasses` / `Without Glasses` | 🟡 AVERTISSEMENT |
+| Protection auditive | `Ear Protection` / `Without Ear Protection` | 🟡 AVERTISSEMENT |
+| Masque respiratoire | `Mask` / `Without Mask` | 🔵 INFO |
+| Chaussures de sécurité | `Safety Shoes` / `Without Safety Shoes` | 🔵 INFO |
+| Personne | `Person` | — |
+
+Les EPI obligatoires dépendent de la **zone** de la caméra (`entree`, `soudure`,
+`chimique`, `logistique`) — voir `config.json`. Aucune alerte n'est levée tant
+qu'aucune personne n'est visible dans le champ.
+
+### Fonctionnalités
+- Détection EPI temps réel (YOLOv8s, thread d'inférence non bloquant)
+- Reconnaissance faciale des opérateurs (OpenCV LBPH) → alertes **vocales nominatives** (pyttsx3)
+- Journal des alertes SQLite avec cooldown anti-spam
+- Enregistrement vidéo, analyse d'images/vidéos importées
+- Tableau de bord (KPIs, heatmap horaire) + export PDF / CSV
+
+---
+
+## 🗂️ Structure du projet
+
+```
+SAFEVISION/
+├── main.py                  # Point d'entrée (ordre de chargement DLL torch/Qt)
+├── config.json              # Caméras, zones, seuils, niveaux d'alerte
+├── dataset.yaml             # Configuration entraînement YOLOv8 (15 classes)
+├── detect_camera.py         # Détecte la webcam active et met à jour config.json
+├── reset_alertes.py         # Purge les alertes de la base
+├── requirements.txt
+│
+├── core/
+│   ├── camera_manager.py    # Flux caméras USB / RTSP (thread de capture)
+│   ├── epi_detector.py      # Inférence YOLOv8 en arrière-plan
+│   ├── alert_manager.py     # Règles de conformité par zone + anti-spam
+│   ├── face_manager.py      # Reconnaissance faciale + synthèse vocale
+│   ├── compliance_engine.py # Combine EPI + visage + alertes vocales
+│   └── database.py          # SQLite (alertes, opérateurs, rapports)
+│
+├── ui/                      # Interface PyQt6
+│   ├── main_window.py       # Fenêtre principale
+│   ├── live_module.py       # Surveillance temps réel
+│   ├── analyse_module.py    # Analyse d'images / vidéos importées
+│   ├── alertes_module.py    # Journal des alertes
+│   ├── dashboard_module.py  # KPIs, graphiques, exports
+│   ├── enregistrement_module.py # Enrôlement des opérateurs (visages)
+│   └── widgets/
+│
+├── reports/                 # Export PDF (ReportLab) et CSV
+├── training/
+│   ├── train.py             # Entraînement YOLOv8s
+│   ├── augmentation.py      # Augmentations « conditions chantier »
+│   └── evaluate.py          # mAP / précision / rappel par classe
+├── tests/                   # Tests unitaires (pytest)
+│
+├── models/best.pt           # Modèle entraîné (versionné)
+└── data/                    # Base SQLite, visages, exports (non versionnés)
+```
+
+---
+
+## ⚙️ Installation
+
+### 1. Cloner le projet
+```bash
+git clone https://github.com/dimitri977/SAFEVISION.git
+cd SAFEVISION
+```
+
+### 2. Créer un environnement virtuel
+```bash
+python -m venv venv
+# Windows :
+venv\Scripts\activate
+# Linux/Mac :
+source venv/bin/activate
+```
+
+### 3. Installer les dépendances
+```bash
+pip install -r requirements.txt
+```
+
+### 4. (Optionnel) Installer PyTorch avec GPU CUDA
+```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+```
+
+---
+
+## 🚀 Lancement
+
+```bash
+python detect_camera.py   # (optionnel) détecte la caméra et met à jour config.json
+python main.py
+```
+
+## ✅ Tests
+
+```bash
+pip install pytest
+python -m pytest tests -q
+```
+
+---
+
+## 🤖 Entraîner le modèle
+
+### 1. Préparer le dataset
+Le dataset n'est pas versionné (≈ 270 Mo). Télécharger **Inowork-PPE v8**
+au format *YOLOv8* depuis Roboflow :
+https://universe.roboflow.com/test-xdw5a/inowork-ppe/dataset/8 (licence CC BY 4.0)
+
+Placer les images annotées dans :
+```
+dataset/images/train/   ← 70% des images
+dataset/images/val/     ← 15% des images
+dataset/images/test/    ← 15% des images
+dataset/labels/train/   ← Annotations .txt format YOLO
+dataset/labels/val/
+dataset/labels/test/
+```
+
+### 2. (Optionnel) Augmentation hors-ligne « conditions chantier »
+Simule plein soleil, faible lumière, poussière, flou de mouvement, bruit et
+compression de caméras IP :
+```bash
+python training/augmentation.py --n 1      # 1 copie augmentée par image
+python training/augmentation.py --clean    # supprimer les copies
+```
+
+### 3. Lancer l'entraînement
+```bash
+python training/train.py
+```
+Le meilleur modèle est automatiquement copié dans `models/best.pt`.
+
+### 4. Évaluer
+```bash
+python training/evaluate.py              # split test
+python training/evaluate.py --split val
+```
+Affiche précision / rappel / mAP par classe et écrit un CSV dans `data/exports/`.
+
+---
+
+## 📊 Performances mesurées
+
+Modèle actuel `models/best.pt` (YOLOv8s, 30 epochs CPU) évalué sur le split
+**test** d'Inowork-PPE v8 (191 images, 562 objets) avec `training/evaluate.py` :
+
+| Classe | Précision | Rappel | mAP@0.5 |
+|---|---|---|---|
+| Helmet | 0.751 | 0.742 | 0.713 |
+| Without Helmet | 0.519 | 0.569 | 0.641 |
+| Vest | 0.723 | 0.949 | 0.905 |
+| Without Vest | 0.778 | 0.481 | 0.682 |
+| Person | 0.535 | 0.767 | 0.712 |
+| Glasses | 0.848 | 0.812 | 0.885 |
+| Gloves | 0.516 | 0.571 | 0.479 |
+| Without Ear Protection | 0.720 | 0.406 | 0.371 |
+| **Global (14 classes)** | **0.688** | **0.648** | **0.666** (mAP@0.5:0.95 = 0.383) |
+
+Inférence CPU (Intel i5-6200U) : ≈ 1,4 s par image en 640 px — passer
+`taille_image` à 320 dans `config.json` pour accélérer le temps réel.
+
+Pistes d'amélioration : entraîner plus longtemps (≥ 100 epochs) sur GPU
+(Google Colab), utiliser l'augmentation `training/augmentation.py`, et
+enrichir le dataset avec des images de chantiers locaux.
+
+---
+
+## 🖥️ Modules de l'application
+
+| Onglet | Fonction |
+|---|---|
+| 📷 LIVE | Surveillance temps réel 4 caméras simultanées |
+| 🔍 ANALYSE | Upload image/vidéo + détection + export PDF |
+| 🚨 ALERTES | Journal filtrable CRITIQUE/AVERTISSEMENT/INFO |
+| 📊 DASHBOARD | KPIs, graphiques d'alertes, export rapport |
+
+---
+
+## 🛠️ Stack technologique
+
+| Composant | Technologie |
+|---|---|
+| Modèle IA | YOLOv8s (Ultralytics) |
+| Interface | PyQt6 |
+| Traitement vidéo | OpenCV |
+| Graphiques | Matplotlib |
+| Base de données | SQLite |
+| Export PDF | ReportLab |
+| Suivi entraînement | MLflow |
+
+---
+
+## 🔒 Données personnelles
+
+Les photos de visages des opérateurs (`data/faces/`), le modèle facial
+(`data/face_model.yml`) et la base SQLite sont des **données personnelles** :
+ils sont exclus du dépôt via `.gitignore` et restent sur le poste local.
+
+---
+
+## 👤 Auteur
+
+**Dimitri** — Étudiant Génie Logiciel, IUC Douala, Cameroun  
+Projet : SafeVision — Dataset Africa
+
+---
+
+## 📄 Références
+
+1. Gallo et al. (2022) — Real-Time PPE Detection on the Edge. *IEEE Access*
+2. Al-Azani et al. (2024) — Real-Time Monitoring of PPE Compliance. *IEEE Access*
+3. Vukicevic et al. (2024) — Systematic review of CV-based PPE monitoring. *AI Review*
+4. Ultralytics (2023) — YOLOv8. https://github.com/ultralytics/ultralytics

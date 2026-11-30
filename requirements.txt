@@ -1,0 +1,35 @@
+# ============================================================
+#  SafeVision — requirements.txt
+#  Installation : pip install -r requirements.txt
+# ============================================================
+
+# ── Interface graphique ──────────────────────────────────
+PyQt6>=6.5.0
+
+# ── Vision & IA ─────────────────────────────────────────
+ultralytics>=8.0.0          # YOLOv8
+opencv-python>=4.8.0        # OpenCV de base
+opencv-contrib-python>=4.8.0 # LBPH Face Recognizer (face_manager)
+
+# ── Deep Learning (CPU uniquement) ──────────────────────
+torch>=2.0.0
+torchvision>=0.15.0
+
+# ── Calcul numérique ────────────────────────────────────
+numpy>=1.24.0
+
+# ── Visualisation (dashboard) ───────────────────────────
+matplotlib>=3.7.0
+
+# ── Alerte vocale ────────────────────────────────────────
+pyttsx3>=2.90
+
+# ── Rapports PDF ─────────────────────────────────────────
+reportlab>=4.0.0
+
+# ── Base de données (standard Python) ───────────────────
+# sqlite3 — inclus dans Python, pas d'installation requise
+
+# ── Utilitaires ──────────────────────────────────────────
+Pillow>=10.0.0              # manipulation images
+tqdm>=4.65.0                # barres de progression training
