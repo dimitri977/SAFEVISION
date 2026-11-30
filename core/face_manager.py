@@ -81,37 +81,31 @@ class FaceManager:
         params  = dict(scaleFactor=1.1, minNeighbors=4, minSize=(50, 50))
         visages = []
 
-        # 1. Frontal standard
-        if not self._front.empty():
-            try:
-                v1 = self._front.detectMultiScale(gris, **params)
-                if len(v1) > 0:
-                    visages.extend(v1.tolist())
-            except Exception:
-                pass
+        # Passes de la moins chère / plus fiable à la plus coûteuse ;
+        # on s'arrête dès qu'une cascade trouve un visage (avant : les
+        # 4 passes à chaque fois, ce qui ralentissait YOLO en parallèle).
+        def frontal():
+            return self._front.detectMultiScale(gris, **params)
+        def frontal_alt():
+            return self._alt.detectMultiScale(gris, **params)
+        def profils():
+            res = list(self._profile.detectMultiScale(gris, **params))
+            w_img = gris.shape[1]
+            for (x, y, w, h) in self._profile.detectMultiScale(
+                    cv2.flip(gris, 1), **params):
+                res.append([w_img - x - w, y, w, h])
+            return res
 
-        # 2. Frontal alt2 (visages légèrement inclinés)
-        if not self._alt.empty():
+        for cascade, passe in ((self._front, frontal),
+                               (self._alt, frontal_alt),
+                               (self._profile, profils)):
+            if cascade.empty():
+                continue
             try:
-                v2 = self._alt.detectMultiScale(gris, **params)
-                if len(v2) > 0:
-                    visages.extend(v2.tolist())
-            except Exception:
-                pass
-
-        # 3. Profil — uniquement si la cascade est valide
-        if not self._profile.empty():
-            try:
-                v3 = self._profile.detectMultiScale(gris, **params)
-                if len(v3) > 0:
-                    visages.extend(v3.tolist())
-                # Profil miroir (autre côté)
-                gris_flip = cv2.flip(gris, 1)
-                v4 = self._profile.detectMultiScale(gris_flip, **params)
-                if len(v4) > 0:
-                    w_img = gris.shape[1]
-                    for (x, y, w, h) in v4:
-                        visages.append([w_img - x - w, y, w, h])
+                trouves = passe()
+                if len(trouves) > 0:
+                    visages.extend([list(map(int, v)) for v in trouves])
+                    break
             except Exception:
                 pass
 
@@ -361,10 +355,18 @@ class FaceManager:
 
     # ─── ENTRAÎNEMENT ────────────────────────────────────
 
-    def detecter_visages(self, frame):
-        gris = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        gris = cv2.equalizeHist(gris)
-        return self._detecter_visages(gris)
+    def detecter_visages(self, frame, max_cote=480):
+        """
+        Détection rapide : travaille sur une copie réduite (≤ max_cote px)
+        puis remet les boîtes à l'échelle de l'image d'origine.
+        En 1280x720, c'est ~7x moins de pixels pour les cascades Haar.
+        """
+        h, w  = frame.shape[:2]
+        scale = min(1.0, max_cote / max(h, w))
+        small = cv2.resize(frame, (int(w*scale), int(h*scale))) if scale < 1 else frame
+        gris  = cv2.equalizeHist(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
+        return [[int(v / scale) for v in box]
+                for box in self._detecter_visages(gris)]
 
     def capturer_visages(self, frame, face_id):
         gris = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)

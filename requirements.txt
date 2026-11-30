@@ -33,3 +33,4 @@ reportlab>=4.0.0
 # ── Utilitaires ──────────────────────────────────────────
 Pillow>=10.0.0              # manipulation images
 tqdm>=4.65.0                # barres de progression training
+psutil>=5.9.0               # outils/bench_temps_reel.py

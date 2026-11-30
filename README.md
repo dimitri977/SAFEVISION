@@ -69,6 +69,9 @@ SAFEVISION/
 │   ├── evaluate.py          # mAP / précision / rappel par classe
 │   └── tune_thresholds.py   # Seuils de confiance optimaux par classe
 ├── tests/                   # Tests unitaires (pytest)
+├── outils/
+│   ├── test_fonctionnel.py  # Test de bout en bout de l'appli
+│   └── bench_temps_reel.py  # Mesure de fluidité temps réel
 │
 ├── models/best.pt           # Modèle entraîné (versionné)
 └── data/                    # Base SQLite, visages, exports (non versionnés)
@@ -116,8 +119,34 @@ python main.py
 
 ```bash
 pip install pytest
-python -m pytest tests -q
+python -m pytest tests -q                 # tests unitaires
+python outils/test_fonctionnel.py         # tous les onglets de la vraie appli
+python outils/bench_temps_reel.py         # fluidité temps réel (vraie caméra)
+python outils/bench_temps_reel.py --video recordings/<fichier>.avi   # caméra simulée 25 fps
 ```
+
+### Performances temps réel mesurées (i5-6200U, 2 cœurs, sans GPU)
+
+Caméra simulée à 25 img/s, onglet LIVE, 60 s :
+
+| Mesure | Avant optimisation | Après |
+|---|---|---|
+| Rafraîchissements de l'interface | 2,4 /s | **26 /s** |
+| Images lues par le thread caméra | 12 /s | **25 /s** |
+| Images nouvelles affichées | ≤ 10 /s | **15 /s** |
+| Latence d'une détection YOLO | 7,9 s | **1,7 s** |
+| Durée d'un rafraîchissement | 17–41 ms | **4 ms** |
+
+Principales causes corrigées : détection de visages lancée 20×/s dans le thread
+de l'interface même onglet caché ; image affichée figée sur la dernière image
+analysée par YOLO ; `setStyleSheet` rappelé à chaque image ; pools de threads
+OpenCV et PyTorch en concurrence ; reconnaissance faciale trop fréquente.
+YOLO tourne en 512 px (`taille_image`) : 30 % plus rapide qu'en 640 px pour une
+mAP@0.5 équivalente sur le split test (0,676 contre 0,666).
+
+> ⚠️ Si la caméra « Lien avec Windows » est déconnectée, elle fournit ~1 image/s
+> figée : l'aperçu paraît bloqué alors que l'appli tourne normalement.
+> `python detect_camera.py` aide à trouver la bonne source.
 
 ---
 
@@ -202,8 +231,8 @@ Modèle actuel `models/best.pt` (YOLOv8s, 30 epochs CPU) évalué sur le split
 activé uniquement dans l'onglet *Analyse* (`model.tta_analyse`). Inférer en 800 px
 avec ce modèle entraîné en 640 n'aide pas (0,658).
 
-Inférence CPU (Intel i5-6200U) : ≈ 1,4 s par image en 640 px — passer
-`taille_image` à 320 dans `config.json` pour accélérer le temps réel.
+Inférence CPU (Intel i5-6200U), modèle seul : ≈ 0,9 s en 640 px, 0,6 s en
+512 px (réglage par défaut), 0,4 s en 416 px.
 
 Ce modèle a été entraîné 100 epochs sur Colab mais plafonnait dès l'epoch 33 :
 plus d'epochs n'aideront pas. Pistes : modèle plus récent / plus gros (YOLO26,

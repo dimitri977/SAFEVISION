@@ -33,7 +33,7 @@ CAMS_INFO = [
 ]
 
 YOLO_MS        = 500
-FACE_MS        = 350   # reconnaissance faciale plus fréquente
+FACE_MS        = 1000  # identité d'un opérateur : 1 vérification/s suffit
 ALERT_COOLDOWN = 12
 
 
@@ -59,6 +59,8 @@ class LiveModule(QWidget):
         self._zone          = "entree"
         self._yolo_ready    = False
         self._id_resultat_analyse = -1
+        self._derniere_signature  = None
+        self._css_cache           = {}
         # Résultats visage
         self._operateur     = None
         self._nb_visages    = 0
@@ -463,6 +465,20 @@ class LiveModule(QWidget):
         cv2.putText(frame, txt, (10, h_f - 10),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.52, fg, 2)
 
+    # ─── MISES À JOUR QT ÉCONOMES ───────────────────────
+    # setStyleSheet() force Qt à recalculer le style de tout le
+    # sous-arbre du widget : ne l'appeler que si la valeur change.
+
+    def _css(self, widget, css):
+        if self._css_cache.get(id(widget)) != css:
+            self._css_cache[id(widget)] = css
+            widget.setStyleSheet(css)
+
+    @staticmethod
+    def _txt(widget, texte):
+        if widget.text() != texte:
+            widget.setText(texte)
+
     # ─── BOUCLE PRINCIPALE ──────────────────────────────
 
     def rafraichir(self):
@@ -480,10 +496,17 @@ class LiveModule(QWidget):
         img_lbl = self.feed_img_labels.get(cam_id)
         if frame is None:
             if img_lbl:
-                img_lbl.setText("⚠  Caméra non disponible")
-                img_lbl.setStyleSheet(
+                self._txt(img_lbl, "⚠  Caméra non disponible")
+                self._css(img_lbl, 
                     f"background:{BG3};color:{AMBER};font-size:12px;")
             return
+
+        # Rien de nouveau (même image caméra, même résultat YOLO) → on ne
+        # redessine pas : libère le GIL pour les threads caméra/YOLO.
+        signature = (id(frame), self.epi_detector.get_id_resultat())
+        if signature == self._derniere_signature:
+            return
+        self._derniere_signature = signature
 
         # ── 2. Soumettre à YOLO (~500ms) ─────────────────
         if now - self._t_yolo >= YOLO_MS / 1000:
@@ -491,13 +514,23 @@ class LiveModule(QWidget):
             self._t_yolo = now
 
         # ── 3. Soumettre à FaceRecog (~350ms) ────────────
-        if self.face_manager and now - self._t_face >= FACE_MS / 1000:
+        # Visages : seulement si YOLO voit quelqu'un (ou n'est pas encore
+        # prêt) — une scène vide ne coûte rien.
+        personne_visible = bool(self._dets) or not self._yolo_ready
+        if (self.face_manager and personne_visible
+                and now - self._t_face >= FACE_MS / 1000):
             self.face_manager.soumettre_frame(frame)
             self._t_face = now
 
         # ── 4. Résultat YOLO ─────────────────────────────
-        frame_ann, detections = self.epi_detector.get_dernier_resultat()
-        if frame_ann is not None:
+        # On affiche TOUJOURS l'image caméra la plus récente (fluide, ~fps
+        # caméra) et on y superpose les dernières détections YOLO, qui
+        # arrivent au rythme de l'inférence (~1/s sur CPU).
+        frame_yolo, detections = self.epi_detector.get_dernier_resultat()
+        if frame_yolo is not None:
+            from core.epi_detector import dessiner_detections
+            frame_ann = dessiner_detections(
+                frame.copy(), detections, self.epi_detector.derniere_latence_ms)
             self._yolo_ready = True
             self.model_banner.setVisible(False)
             self._dets    = detections
@@ -523,6 +556,8 @@ class LiveModule(QWidget):
         reconnaissances = []
         if self.face_manager:
             reconnaissances, op = self.face_manager.get_reconnaissances()
+            if not personne_visible:      # scène vide : ignorer l'ancien résultat
+                reconnaissances, op = [], None
             self._nb_visages = len(reconnaissances)
 
             # Mise à jour immédiate du panneau opérateur
@@ -553,29 +588,38 @@ class LiveModule(QWidget):
 
         # ── 7. Afficher frame ─────────────────────────────
         if img_lbl:
+            # Réduction OpenCV (INTER_AREA, rapide) AVANT conversion Qt :
+            # bien moins coûteux que QPixmap.scaled(Smooth) sur du 1280x720
+            h_f, w_f = frame_ann.shape[:2]
+            ech = min(img_lbl.width() / w_f, img_lbl.height() / h_f)
+            if 0 < ech < 1:
+                frame_ann = cv2.resize(
+                    frame_ann, (max(1, int(w_f*ech)), max(1, int(h_f*ech))),
+                    interpolation=cv2.INTER_LINEAR)
             h_f, w_f, ch = frame_ann.shape
             rgb  = cv2.cvtColor(frame_ann, cv2.COLOR_BGR2RGB)
             qimg = QImage(rgb.data, w_f, h_f, w_f * ch,
                           QImage.Format.Format_RGB888)
-            px   = QPixmap.fromImage(qimg).scaled(
-                img_lbl.width(), img_lbl.height(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation)
+            px   = QPixmap.fromImage(qimg)
+            if ech >= 1:
+                px = px.scaled(img_lbl.width(), img_lbl.height(),
+                               Qt.AspectRatioMode.KeepAspectRatio,
+                               Qt.TransformationMode.FastTransformation)
             img_lbl.setPixmap(px)
-            img_lbl.setStyleSheet(f"background:{BG3};")
+            self._css(img_lbl, f"background:{BG3};")
 
         # ── 8. Bannière alerte + alertes vocales par personne ─
         if self._alertes and self._yolo_ready:
             is_crit = any(a["severite"] == "CRITIQUE" for a in self._alertes)
             bc = RED if is_crit else AMBER
-            self.feed_containers[cam_id].setStyleSheet(
+            self._css(self.feed_containers[cam_id], 
                 f"background:{BG3};border:2px solid {bc};")
             self.feed_alert_banners[cam_id].setVisible(True)
             epi0 = self._alertes[0]["epi"]
-            self.feed_banner_texts[cam_id].setText(
+            self._txt(self.feed_banner_texts[cam_id], 
                 f"NON-CONFORMITÉ — {epi0.upper()} MANQUANT")
-            self.feed_fps_labels[cam_id].setText("⚠ ALERTE!")
-            self.feed_fps_labels[cam_id].setStyleSheet(
+            self._txt(self.feed_fps_labels[cam_id], "⚠ ALERTE!")
+            self._css(self.feed_fps_labels[cam_id], 
                 f"color:{bc};font-size:10px;font-weight:bold;"
                 f"{MONO}background:transparent;")
 
@@ -624,13 +668,13 @@ class LiveModule(QWidget):
                             QTime.currentTime().toString("hh:mm:ss"))
                     self.face_manager.alerte_vocale_complete(None, self._alertes)
         else:
-            self.feed_containers[cam_id].setStyleSheet(
+            self._css(self.feed_containers[cam_id], 
                 f"background:{BG3};border:1px solid {BORDER};")
             self.feed_alert_banners[cam_id].setVisible(False)
             if self._yolo_ready:
                 fps_v = self.camera_manager.get_fps(cam_id)
-                self.feed_fps_labels[cam_id].setText(f"{fps_v:.0f} fps")
-                self.feed_fps_labels[cam_id].setStyleSheet(
+                self._txt(self.feed_fps_labels[cam_id], f"{fps_v:.0f} fps")
+                self._css(self.feed_fps_labels[cam_id], 
                     f"color:{GREEN};font-size:10px;"
                     f"{MONO}background:transparent;")
 
@@ -643,27 +687,27 @@ class LiveModule(QWidget):
         nb_alrt = len(self._alertes)
         nb_dets = len(self._dets)
 
-        self.sb_pers._val.setText(str(nb_pers))
-        self.sb_alrt._val.setText(str(nb_alrt))
-        self.sb_dets._val.setText(str(nb_dets))
+        self._txt(self.sb_pers._val, str(nb_pers))
+        self._txt(self.sb_alrt._val, str(nb_alrt))
+        self._txt(self.sb_dets._val, str(nb_dets))
 
         # Conformité = calcul réel uniquement si YOLO actif ET personnes détectées
         if self._yolo_ready and nb_pers > 0:
             nb_nc = min(nb_alrt, nb_pers)
             conf = max(0, min(100, int((nb_pers - nb_nc) / nb_pers * 100)))
             c    = GREEN if conf >= 80 else AMBER if conf >= 60 else RED
-            self.sb_conf._val.setText(f"{conf}%")
-            self.sb_conf._val.setStyleSheet(
+            self._txt(self.sb_conf._val, f"{conf}%")
+            self._css(self.sb_conf._val, 
                 f"color:{c};font-size:24px;font-weight:800;border:none;")
         elif not self._yolo_ready:
             # YOLO absent — indiquer clairement
-            self.sb_conf._val.setText("—")
-            self.sb_conf._val.setStyleSheet(
+            self._txt(self.sb_conf._val, "—")
+            self._css(self.sb_conf._val, 
                 f"color:#475569;font-size:24px;font-weight:800;border:none;")
         else:
             # YOLO actif mais aucune personne visible
-            self.sb_conf._val.setText("—")
-            self.sb_conf._val.setStyleSheet(
+            self._txt(self.sb_conf._val, "—")
+            self._css(self.sb_conf._val, 
                 f"color:#475569;font-size:24px;font-weight:800;border:none;")
 
         # ── 10. Barres EPI — uniquement vraies valeurs ───────

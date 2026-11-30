@@ -79,7 +79,17 @@ class EnregistrementModule(QWidget):
         # Timer caméra preview
         self._timer_cam = QTimer()
         self._timer_cam.timeout.connect(self._update_preview)
+        # Démarré/arrêté par showEvent/hideEvent : la détection de visages
+        # ne doit PAS tourner quand l'onglet est caché (elle ralentissait
+        # tout le temps réel de l'onglet LIVE).
+
+    def showEvent(self, e):
+        super().showEvent(e)
         self._timer_cam.start(50)  # 20fps
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        self._timer_cam.stop()
 
     # ─── BUILD ──────────────────────────────────────────
 

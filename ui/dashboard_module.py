@@ -63,7 +63,8 @@ class DashboardModule(QWidget):
 
         # Auto-refresh toutes les 5 secondes
         self._timer = QTimer()
-        self._timer.timeout.connect(self.rafraichir)
+        self._timer.timeout.connect(
+            lambda: self.rafraichir() if self.isVisible() else None)
         self._timer.start(5000)
 
         self.rafraichir()  # 1er chargement immédiat

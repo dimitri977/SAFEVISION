@@ -46,13 +46,28 @@ def seuil_classe(nom):
     return SEUILS_CLASSE.get(nom, SEUIL)
 
 
-def analyser_resultats(frame, resultats, ms=None):
-    """
-    Filtre les boîtes YOLO avec le seuil propre à chaque classe et
-    dessine les annotations. Retourne (frame_annotée, detections).
-    """
+def dessiner_detections(frame, detections, ms=None):
+    """Dessine les boîtes sur frame (en place) et la retourne."""
+    for d in detections:
+        x1, y1, x2, y2 = d["bbox"]
+        nom, confiance = d["classe"], d["confiance"]
+        couleur = COULEURS.get(nom, (255, 255, 255))
+        cv2.rectangle(frame, (x1, y1), (x2, y2), couleur,
+                      3 if d["est_absence"] else 2)
+        label = f"{nom}  {confiance:.0%}"
+        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+        cv2.rectangle(frame, (x1, y1-th-8), (x1+tw+6, y1), couleur, -1)
+        cv2.putText(frame, label, (x1+3, y1-3),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1)
+    if ms is not None:
+        cv2.putText(frame, f"inf: {ms:.0f}ms", (8, frame.shape[0]-8),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, (80, 80, 80), 1)
+    return frame
+
+
+def extraire_detections(resultats):
+    """Boîtes YOLO → liste de détections, filtrées par seuil de classe."""
     detections = []
-    frame_ann  = frame.copy()
     for r in resultats:
         for box in r.boxes:
             cls_id    = int(box.cls[0])
@@ -62,28 +77,19 @@ def analyser_resultats(frame, resultats, ms=None):
             nom = CLASSES_EPI[cls_id]
             if confiance < seuil_classe(nom):
                 continue
-            x1, y1, x2, y2 = map(int, box.xyxy[0])
-            est_absent = nom in CLASSES_ABSENCE
-            couleur    = COULEURS.get(nom, (255, 255, 255))
-            cv2.rectangle(frame_ann, (x1, y1), (x2, y2), couleur,
-                          3 if est_absent else 2)
-            label = f"{nom}  {confiance:.0%}"
-            (tw, th), _ = cv2.getTextSize(
-                label, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
-            cv2.rectangle(frame_ann, (x1, y1-th-8), (x1+tw+6, y1), couleur, -1)
-            cv2.putText(frame_ann, label, (x1+3, y1-3),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1)
             detections.append({
                 "classe":      nom,
                 "confiance":   confiance,
-                "bbox":        (x1, y1, x2, y2),
-                "est_absence": est_absent,
+                "bbox":        tuple(map(int, box.xyxy[0])),
+                "est_absence": nom in CLASSES_ABSENCE,
             })
-    if ms is not None:
-        cv2.putText(frame_ann, f"inf: {ms:.0f}ms",
-                    (8, frame_ann.shape[0]-8),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, (80, 80, 80), 1)
-    return frame_ann, detections
+    return detections
+
+
+def analyser_resultats(frame, resultats, ms=None):
+    """Retourne (frame_annotée, detections)."""
+    detections = extraire_detections(resultats)
+    return dessiner_detections(frame.copy(), detections, ms), detections
 
 
 class EPIDetector:
@@ -101,6 +107,7 @@ class EPIDetector:
         self._derniere_frame_ann   = None
         self._dernieres_detections = []
         self._id_resultat   = 0   # incrémenté à chaque nouvelle inférence
+        self.derniere_latence_ms = None
         self._frame_en_attente = None
         self._frame_lock    = threading.Lock()
         self._nouveau_frame = threading.Event()
@@ -184,6 +191,7 @@ class EPIDetector:
                     self._derniere_frame_ann       = frame_ann
                     self._dernieres_detections     = detections
                     self._id_resultat             += 1
+                    self.derniere_latence_ms       = ms
 
             except Exception as e:
                 print(f"❌ Inférence : {e}")

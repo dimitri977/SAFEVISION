@@ -63,3 +63,17 @@ class TestFaceManager:
         from core.face_manager import FaceManager
         fm = FaceManager()
         assert fm.nb_images_par_operateur(999) == 0
+    def test_detecter_visages_remet_a_l_echelle(self, monkeypatch):
+        """La détection se fait sur une image réduite puis les boîtes
+        sont remises à l'échelle de l'image d'origine."""
+        from core.face_manager import FaceManager
+        fm = FaceManager()
+        vus = {}
+        def faux(gris):
+            vus["shape"] = gris.shape
+            return [[100, 50, 60, 60]]
+        monkeypatch.setattr(fm, "_detecter_visages", faux)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        boites = fm.detecter_visages(frame)
+        assert max(vus["shape"]) == 480                 # image réduite
+        assert boites == [[266, 133, 160, 160]]         # x 1280/480

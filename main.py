@@ -111,6 +111,17 @@ try:
 except Exception as _ue:
     print(f"⚠  ultralytics : {_ue}")
 
+# ── ÉTAPE 4b : OpenCV mono-thread ────────────────────────
+# OpenCV et PyTorch ont chacun leur pool de threads. Sur un CPU 2 cœurs
+# ils se battent : une convolution YOLO attend son thread le plus lent.
+# Mesuré (vidéo 25 fps) : latence YOLO 7,6 s → 3,4 s, affichage 10 → 14 img/s.
+# Les opérations OpenCV de l'appli (resize, cvtColor, Haar) sont petites.
+try:
+    import cv2 as _cv2
+    _cv2.setNumThreads(1)
+except Exception:
+    pass
+
 # ── ÉTAPE 5 : IPython stub + matplotlib ──────────────────
 # FORCER le remplacement — setdefault ne suffit pas si IPython
 # a déjà été partiellement chargé par une autre lib

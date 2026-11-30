@@ -87,6 +87,7 @@ class MainWindow(QMainWindow):
         self.camera_manager.demarrer_toutes()
 
         self.timer = QTimer()
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)  # ~30 Hz réels sous Windows
         self.timer.timeout.connect(self._tick)
         self.timer.start(33)
 

@@ -90,3 +90,13 @@ def test_seuils_par_classe(monkeypatch):
     frame = np.zeros((100, 100, 3), dtype=np.uint8)
     _, dets = ed.analyser_resultats(frame, res)
     assert sorted(d["classe"] for d in dets) == ["Gloves", "Vest"]
+
+
+def test_dessiner_detections_ne_modifie_que_la_copie():
+    import core.epi_detector as ed
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    dets = [{"classe": "Helmet", "confiance": 0.9,
+             "bbox": (10, 30, 60, 90), "est_absence": False}]
+    out = ed.dessiner_detections(frame.copy(), dets, ms=1234)
+    assert out.shape == frame.shape
+    assert out.any() and not frame.any()
